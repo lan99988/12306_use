@@ -1,5 +1,6 @@
 import email.utils
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -94,6 +95,48 @@ class OptimizationTests(unittest.TestCase):
 
         self.assertEqual([item["ticket"]["station_train_code"] for item in candidates], ["G2", "G1", "G1"])
         self.assertEqual([item["seat_label"] for item in candidates], ["一等座", "二等座", "一等座"])
+
+
+    def test_single_mode_with_empty_passengers_raises_error(self):
+        from ticket_app.configuration import AppConfig, AppError
+
+        cfg = AppConfig(
+            from_station="广州东",
+            to_station="潮汕",
+            train_date="2026-06-19",
+            passenger_names=[],
+            single_mode=True,
+            seat_types=["二等座"],
+            preferred_trains=[],
+            only_preferred_trains=False,
+            start_at="",
+            stop_at="",
+            pre_query_seconds=1.5,
+            hot_query_interval_seconds=0.25,
+            hot_window_seconds=5.0,
+            query_interval_seconds=0.6,
+            max_retries=10,
+            auto_submit=False,
+            choose_seats="",
+            purpose_codes="ADULT",
+            request_timeout_seconds=10,
+            login_qr_timeout_seconds=180,
+            login_qr_poll_seconds=1.0,
+            time_sync_samples=3,
+            time_sync_max_rtt_seconds=1.0,
+            order_wait_attempts=5,
+            order_wait_interval_seconds=2.0,
+            station_cache_days=7,
+            session_file=Path("/tmp/session.cookies"),
+            station_cache_file=Path("/tmp/stations.json"),
+            qr_code_file=Path("/tmp/login_qr.png"),
+            log_level="INFO",
+            perf_log=False,
+            config_path=Path("/tmp/config.py"),
+        )
+        with self.assertRaises(AppError) as cm:
+            cfg.validate()
+        self.assertIn("SINGLE_MODE", str(cm.exception))
 
 
 if __name__ == "__main__":

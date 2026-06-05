@@ -52,6 +52,7 @@ class AppConfig:
     to_station: str
     train_date: str
     passenger_names: List[str]
+    single_mode: bool
     seat_types: List[str]
     preferred_trains: List[str]
     only_preferred_trains: bool
@@ -92,6 +93,7 @@ class AppConfig:
             to_station=str(value("TO_STATION", "")).strip(),
             train_date=str(value("TRAIN_DATE", "")).strip(),
             passenger_names=_as_list(value("PASSENGER_NAMES", [])),
+            single_mode=bool(value("SINGLE_MODE", False)),
             seat_types=_as_list(value("SEAT_TYPES", [])),
             preferred_trains=[item.upper() for item in _as_list(value("PREFERRED_TRAINS", []))],
             only_preferred_trains=bool(value("ONLY_PREFERRED_TRAINS", True)),
@@ -140,6 +142,8 @@ class AppConfig:
             raise AppError("TRAIN_DATE 不能早于今天")
         if self.auto_submit and not self.passenger_names:
             raise AppError("AUTO_SUBMIT=True 时必须填写 PASSENGER_NAMES")
+        if self.single_mode and not self.passenger_names:
+            raise AppError("SINGLE_MODE=True 时必须填写 PASSENGER_NAMES")
         if not self.seat_types:
             raise AppError("SEAT_TYPES 至少需要填写一种座席")
         unsupported = [seat for seat in self.seat_types if seat not in SEAT_SPECS]
