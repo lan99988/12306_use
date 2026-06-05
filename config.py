@@ -8,13 +8,13 @@
 
 
 # 行程信息
-FROM_STATION = "开封北"
-TO_STATION = "北京西"
-TRAIN_DATE = "2026-05-05"  # YYYY-MM-DD
+FROM_STATION = "广州东"
+TO_STATION = "潮汕"
+TRAIN_DATE = "2026-06-19"  # YYYY-MM-DD
 
 
 # 乘车人。程序会登录后从 12306 常用乘车人中按姓名匹配，不需要在本地写身份证和手机号。
-PASSENGER_NAMES = ["XXX"]
+PASSENGER_NAMES = ["舒晋塬"]
 
 
 # 座席优先级，从左到右尝试。
@@ -23,14 +23,14 @@ SEAT_TYPES = ["二等座", "无座", "一等座"]
 
 
 # 车次设置。为空表示不限制车次。
-PREFERRED_TRAINS = ["G1561"]
+PREFERRED_TRAINS = ["D7152"]
 ONLY_PREFERRED_TRAINS = True
 
 
 # 定时设置。留空表示立即开始或不自动停止。
 # 支持 "HH:MM:SS" 或 "YYYY-MM-DD HH:MM:SS"。
-START_AT = "15:00:00"
-STOP_AT = "15:05:00"
+START_AT = "11:45:00"
+STOP_AT = "11:50:00"
 
 
 # 轮询策略
