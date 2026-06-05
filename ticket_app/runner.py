@@ -81,12 +81,16 @@ class TicketRunner:
     def _select_passengers(self) -> List[Dict[str, Any]]:
         passengers = self.client.get_passengers()
         by_name = {item.get("passenger_name"): item for item in passengers}
-        missing = [name for name in self.cfg.passenger_names if name not in by_name]
+        target_names = self.cfg.passenger_names
+        if self.cfg.single_mode:
+            target_names = [self.cfg.passenger_names[0]]
+        missing = [name for name in target_names if name not in by_name]
         if missing:
             available = "、".join(sorted(name for name in by_name if name))
             raise AppError(f"配置中的乘车人不存在: {missing}。当前账号常用乘车人: {available}")
-        selected = [by_name[name] for name in self.cfg.passenger_names]
-        logging.info("已选择乘车人: %s", "、".join(self.cfg.passenger_names))
+        selected = [by_name[name] for name in target_names]
+        mode_label = "单人" if self.cfg.single_mode else "多人"
+        logging.info("已选择乘车人(%s模式): %s", mode_label, "、".join(target_names))
         return selected
 
     def _prepare_passengers_by_seat_code(self, passengers: List[Dict[str, Any]]) -> Dict[str, PreparedPassengerSet]:

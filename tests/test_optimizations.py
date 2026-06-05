@@ -59,6 +59,44 @@ class OptimizationTests(unittest.TestCase):
         runner.clock = SimpleNamespace(now=lambda: configuration.datetime(2026, 5, 1, 10, 0, 11))
         self.assertEqual(runner._current_query_interval(target), 1.0)
 
+    def test_select_passengers_single_mode_returns_only_first(self):
+        cfg = SimpleNamespace(
+            single_mode=True,
+            passenger_names=["张三", "李四", "王五"],
+            auto_submit=True,
+        )
+        runner = object.__new__(TicketRunner)
+        runner.cfg = cfg
+        runner.client = SimpleNamespace()
+        runner.client.get_passengers = lambda: [
+            {"passenger_name": "张三"},
+            {"passenger_name": "李四"},
+            {"passenger_name": "王五"},
+        ]
+
+        result = runner._select_passengers()
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]["passenger_name"], "张三")
+
+    def test_select_passengers_multi_mode_returns_all(self):
+        cfg = SimpleNamespace(
+            single_mode=False,
+            passenger_names=["张三", "李四", "王五"],
+            auto_submit=True,
+        )
+        runner = object.__new__(TicketRunner)
+        runner.cfg = cfg
+        runner.client = SimpleNamespace()
+        runner.client.get_passengers = lambda: [
+            {"passenger_name": "张三"},
+            {"passenger_name": "李四"},
+            {"passenger_name": "王五"},
+        ]
+
+        result = runner._select_passengers()
+        self.assertEqual(len(result), 3)
+        self.assertEqual([p["passenger_name"] for p in result], ["张三", "李四", "王五"])
+
     def test_terminal_failure_does_not_treat_negative_wait_as_failure(self):
         self.assertFalse(_is_terminal_order_failure(""))
         self.assertFalse(_is_terminal_order_failure("排队中，预计等待 -100 秒"))
