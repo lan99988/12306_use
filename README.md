@@ -4,6 +4,252 @@
 
 **五一高峰实测视频**：[点击观看](https://m.bilibili.com/video/BV1i3ooBhEqn?buvid=XU38C873DE79A44D1842474F49BCB5F393FB3&from_spmid=main.space.0.0&is_story_h5=false&mid=erSk%2Fdcdn%2Fxv1k8awquvIg%3D%3D&p=1&plat_id=114&share_from=ugc&share_medium=android&share_plat=android&share_session_id=990cb775-daf9-4131-8c50-e1d2d4be8787&share_source=COPY&share_tag=s_i&spmid=united.player-video-detail.0.0&timestamp=1777170833&unique_k=R5jczv6&up_id=496056909)
 
+## 📐 项目技术架构
+
+本项目采用**四层模块化架构**，层间单向依赖，每个模块有明确职责和可替换性。理解这套架构对搭建类似的自动化工具项目有直接参考价值。
+
+### 架构总览
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                      入口层 Entry Layer                       │
+│                   main.py (CLI + bootstrap)                   │
+├─────────────────────────────────────────────────────────────┤
+│                      编排层 Orchestration Layer               │
+│                TicketRunner (ticket_app/runner.py)            │
+├─────────────────┬──────────────────┬────────────────────────┤
+│   领域层         │   领域层          │   领域层                │
+│  ServerClock    │  StationStore     │  RailwayClient          │
+│  (clock.py)     │  (stations.py)    │  (client.py)            │
+├─────────────────┴──────────────────┴────────────────────────┤
+│                     基础层 Foundation Layer                   │
+│      AppConfig / 校验 / SEAT_SPECS / helpers / 常量           │
+│         (configuration.py)         (helpers.py)               │
+└─────────────────────────────────────────────────────────────┘
+```
+
+核心原则：**上层依赖下层，下层不依赖上层**。基础层的 `configuration.py` 定义了 `AppConfig` 数据类、校验逻辑和全局常量（如 `SEAT_SPECS`），被所有上层模块引用——这是典型的**依赖倒置**：稳定的基础类型定义在最底层。
+
+### 模块职责速览
+
+| 模块 | 文件 | 职责 | 被谁依赖 |
+|------|------|------|----------|
+| **入口** | `main.py` | CLI 参数解析、配置加载、日志初始化 | — |
+| **编排** | `runner.py` | 总控流程：校时→站点→登录→热身→查票→提交 | 所有领域层模块 |
+| **HTTP** | `client.py` | 12306 全部 13+ 个 API 调用的封装 | runner |
+| **时钟** | `clock.py` | 服务器时间同步 + 单调时钟等待 | runner |
+| **站点** | `stations.py` | 站点编码拉取 / 解析 / 缓存 | runner |
+| **配置** | `configuration.py` | `AppConfig` 数据类、校验、`SEAT_SPECS` 常量 | **所有模块** |
+| **工具** | `helpers.py` | 字符串构造、JS 解析、失败判断 | client |
+
+### 依赖关系图
+
+```
+main.py
+  └─→ configuration.py (load_config → AppConfig)
+  └─→ runner.py (TicketRunner)
+         ├─→ client.py (RailwayClient)     ←── helpers.py
+         ├─→ clock.py (ServerClock)
+         ├─→ stations.py (StationStore)
+         └─→ configuration.py (AppConfig, SEAT_SPECS, 常量)
+```
+
+注意：`configuration.py` **不依赖任何内部模块**，是所有模块的公共依赖。
+
+### 启动流程（时序）
+
+```
+main.py
+  │
+  ├─ 1. load_config()             读取 config.py → AppConfig → validate()
+  ├─ 2. TicketRunner(cfg)         创建 RailwayClient、ServerClock、StationStore
+  ├─ 3. run()
+  │     ├─ 3.1 clock.sync()        多次 HEAD 请求，同步 12306 服务器时间
+  │     ├─ 3.2 stations.load()     拉取/缓存站点编码（.runtime/stations.json）
+  │     ├─ 3.3 client.ensure_login() 检查登录态 | 二维码登录（.runtime/login_qr.png）
+  │     ├─ 3.4 _select_passengers()  从 12306 常用乘车人按姓名匹配
+  │     ├─ 3.5 _prepare_passengers() 预生成各座席编码下的提交字符串
+  │     ├─ 3.6 _wait_for_query_start() 等待热身查询窗口
+  │     ├─ 3.7 循环: query → find_candidates → _book_ticket
+  │     └─ 3.8 return 0（成功）/ 1（超时或无票）
+```
+
+### 关键设计决策（可复用经验）
+
+#### 1. Config as Code（配置即代码）
+
+不采用 JSON/YAML 解析，而是**直接 import 用户配置文件作为 Python 模块**：
+
+```python
+# 用户 config.py — 纯 Python 语法
+PASSENGER_NAMES = ["张三", "李四"]
+SEAT_TYPES = ["二等座", "无座"]
+SINGLE_MODE = False
+```
+
+**为什么这样设计：** 零学习成本，用户可以写 Python 表达式（列表、字典、条件判断）。代价是配置错误时需要用户能看懂 Python traceback。
+
+**可复用经验：** 小型工具项目适合 Config as Code，大型项目或非技术用户应选 JSON/YAML。
+
+#### 2. 服务器时间同步（ServerClock）
+
+**解决的问题：** 本地时钟偏差可达数秒，在开售场景下直接决定命中率。
+
+**算法（RTT 择优同步）：**
+1. 发起 N 次 `HEAD` 请求到 12306（默认 7 次）
+2. 从 HTTP 响应头 `Date` 字段解析服务器时间
+3. 记录每次 RTT，筛选 RTT ≤ 阈值的样本
+4. 取 RTT 最低的样本，服务器时间 ≈ `Date` + RTT/2
+5. 保存 `(基准服务器时间戳, 基准单调时钟值)` 对
+6. 后续 `now()` = 基准服务器时间 + 单调时钟差值
+
+```python
+# clock.py 核心逻辑（简化）
+self.offset_seconds = best_sample["offset"]
+self._base_server_timestamp = best_sample["base_server_timestamp"]
+self._base_perf_counter = best_sample["base_perf_counter"]
+
+def now_timestamp(self) -> float:
+    return self._base_server_timestamp + (time.perf_counter() - self._base_perf_counter)
+```
+
+**为什么用 `perf_counter` 而非 `time.time`：** `time.time()` 可能因 NTP 校正或用户手动调整而跳变。`perf_counter` 是单调时钟，只增不减，确保等待不被干扰。
+
+#### 3. 热身查询窗口（Hot Query Window）
+
+**概念：** 不在 `START_AT` 才发第一条请求，而是提前进入高频查票循环。
+
+```
+PRE_QUERY_SECONDS = 1.5        ← 提前 1.5s 进入热身
+HOT_QUERY_INTERVAL = 0.25s     ← 热身期高频轮询
+HOT_WINDOW_SECONDS = 5.0       ← 开售后保持高频 5s
+QUERY_INTERVAL = 1.0s          ← 正常期低频轮询
+```
+
+**为什么这样设计：** 开售瞬间 12306 的票可能是"逐渐出现"而非"准时闪现"的。高频轮询是对这种不确定性的补偿——你无法让请求更快到达，但可以在正确的窗口内多发几次。
+
+#### 4. 乘客数据预生成（Pre-generation）
+
+发现票源后需要立即构造 `passengerTicketStr` 和 `oldPassengerStr` 两个长字符串。项目在热身查票之前就**提前为所有可能的座席编码生成好这些字符串**，按座席编码缓存。
+
+```python
+# 伪代码
+prepared["O"] = PreparedPassengerSet(
+    passengers=..., 
+    passenger_ticket_str="...", 
+    old_passenger_str="..."
+)
+```
+
+**节省：** 发现票 → 发起提交之间的本地处理耗时可压缩 5-15ms。
+
+#### 5. 多接口容错（Fallback Chain）
+
+查票接口有三个兼容端点，逐个尝试：
+
+```python
+for endpoint in ("query", "queryA", "queryZ"):
+    try:
+        return self.session.get(f"/otn/leftTicket/{endpoint}")
+    except Exception:
+        continue
+```
+
+**可复用经验：** 调用外部不稳定 API 时，预留多个接口路径做退化降级。
+
+#### 6. JS 对象提取器
+
+12306 的某些接口返回 HTML 而非 JSON，其中嵌入 JavaScript 变量。项目实现了一个**带引号感知的括号平衡解析器**而非正则表达式来提取：
+
+```python
+def _extract_js_object(text, variable_name):
+    # 定位变量名 → 找到第一个 { → 逐字符扫描，跟踪引号和括号深度
+    # 直到匹配到同级的 } → 返回完整 JS 对象字符串
+```
+
+**可复用经验：** 正则不适合解析嵌套结构。手写一个轻量的括号平衡解析器更可靠。
+
+### API 调用链（订单提交五步走）
+
+```
+发现票源
+   │
+   ▼
+submitOrderRequest     提交车次意图（secret_str）
+   │
+   ▼
+initDc                 初始化确认页，提取 REPEAT_SUBMIT_TOKEN
+   │
+   ▼
+checkOrderInfo         校验乘车人信息
+   │
+   ▼
+getQueueCount          获取排队状态
+   │
+   ▼
+confirmSingleForQueue  正式提交排队
+   │
+   ▼
+queryOrderWaitTime     轮询出票结果（最多 ORDER_WAIT_ATTEMPTS 次）
+   │
+   ├─ orderId ≠ null  → ✅ 成功，返回订单号
+   ├─ 明确失败关键词   → ❌ 放弃当前票，继续查票
+   └─ 其他（含 -100） → 🔄 继续等待
+```
+
+每个步骤都有独立的失败回退逻辑。这种**链式提交 + 轮询确认**的模式在需要多步确认的业务系统中很常见。
+
+### 错误处理策略
+
+| 异常类型 | 处理方式 |
+|----------|----------|
+| 配置校验失败 | 打印明确错误信息，`exit(2)` |
+| 网络请求失败 | 尝试下一个端点，全部失败则等待后重试 |
+| 登录态失效 | 自动重新生成二维码等待扫码 |
+| 订单提交失败 | 关键词匹配→放弃该候选票；否则继续等待 |
+| 出票超时 | 打印提示，返回 False，外层继续查票 |
+
+### 测试策略
+
+项目采用**纯 mock 测试**，不依赖 12306 真实 API：
+
+```python
+# 跳过 __init__ 直接构造 runner
+runner = object.__new__(TicketRunner)
+runner.cfg = SimpleNamespace(from_station="广州东", ...)
+runner.client = SimpleNamespace()
+runner.client.get_passengers = lambda: [{"passenger_name": "张三"}]
+```
+
+**可复用经验：** 对于强依赖外部服务的项目，用 `SimpleNamespace` + `object.__new__` 可以快速构造测试对象，无需引入重型 mock 框架。
+
+### 项目结构全景
+
+```
+12306FairTicket/
+├── main.py                         # 入口：CLI + 启动 TicketRunner
+├── config.py                       # 用户配置文件（纯 Python 语法）
+├── requirements.txt                # 唯一依赖：requests
+├── ticket_app/
+│   ├── __init__.py
+│   ├── configuration.py            # AppConfig、校验、常量 SEAT_SPECS
+│   ├── clock.py                    # ServerClock：时间同步 + 单调时钟等待
+│   ├── stations.py                 # StationStore：站点编码拉取/解析/缓存
+│   ├── client.py                   # RailwayClient：全部 12306 HTTP API
+│   ├── runner.py                   # TicketRunner：总控编排
+│   └── helpers.py                  # 工具函数
+├── tests/
+│   └── test_optimizations.py       # 纯 mock 单元测试
+├── docs/
+│   └── 抢票原理说明.md              # 按代码执行顺序的详细原理文档
+└── .runtime/                       # 运行时文件（不提交到 git）
+    ├── stations.json               # 站点编码缓存
+    ├── session.cookies             # 登录态 cookie
+    └── login_qr.png                # 登录二维码
+```
+
+唯一的 Python 依赖是 `requests`，整个项目没有使用 Flask/Django/Asyncio 等框架，是一个自包含的自动化脚本项目。
+
 ## ✨ 项目最核心的优势
 
 - **自动同步 12306 服务器时间，降低本地设备时钟偏差带来的不利影响。**

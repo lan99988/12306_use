@@ -8,13 +8,13 @@
 
 
 # 行程信息
-FROM_STATION = "广州东"
+FROM_STATION = "广州新塘"
 TO_STATION = "潮汕"
-TRAIN_DATE = "2026-06-19"  # YYYY-MM-DD
+TRAIN_DATE = "2026-06-20"  # YYYY-MM-DD
 
 
 # 乘车人。程序会登录后从 12306 常用乘车人中按姓名匹配，不需要在本地写身份证和手机号。
-PASSENGER_NAMES = ["舒晋塬"]
+PASSENGER_NAMES = ["舒晋塬", "王振华"]
 
 # 抢票模式。True=单人模式(只抢PASSENGER_NAMES第一人)，False=多人模式(全员一起抢)
 SINGLE_MODE = False
@@ -32,8 +32,8 @@ ONLY_PREFERRED_TRAINS = True
 
 # 定时设置。留空表示立即开始或不自动停止。
 # 支持 "HH:MM:SS" 或 "YYYY-MM-DD HH:MM:SS"。
-START_AT = "11:45:00"
-STOP_AT = "11:50:00"
+START_AT = "11:00:00"
+STOP_AT = "11:10:00"
 
 
 # 轮询策略
